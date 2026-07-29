@@ -1,0 +1,9 @@
+firecrawl-py
+lancedb
+sentence-transformers
+gradio
+markdown
+beautifulsoup4
+requests
+tqdm
+pyarrow
