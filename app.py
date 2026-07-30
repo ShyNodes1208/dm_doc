@@ -24,6 +24,7 @@ from scripts.config import (  # noqa: E402
     MARKDOWN_DIR,
     MAX_TOP_K,
     MIN_TOP_K,
+    PDF_DIR,
     SEARCH_SNIPPET_LENGTH,
 )
 from scripts.chunk import parse_frontmatter  # noqa: E402
@@ -81,11 +82,23 @@ def do_search(query: str, top_k: int, column_filter: str) -> str:
         score = 1 - r.get("_distance", 0)
         snippet = highlight_keywords(r.get("text", ""), query)
         source_url = r.get("source_url", "")
-        url_link = (
-            f'<a href="{html.escape(source_url)}" target="_blank">查看原文</a>'
-            if source_url
-            else ""
-        )
+        heading_path = r.get("heading_path", "")
+
+        # 解析 PDF 路径和页码，生成可点击的链接
+        pdf_link = ""
+        page_info = ""
+        if source_url.startswith("file://"):
+            # file:///path/to/dm_doc/xxx.pdf#page=N
+            parsed = re.match(r"file://(.+?)(?:#page=(\d+))?$", source_url)
+            if parsed:
+                pdf_path = parsed.group(1)
+                page_num = parsed.group(2)
+                pdf_link = f'<a href="/gradio_api/file={html.escape(pdf_path)}" target="_blank" style="color:#1a73e8;">📄 打开 PDF</a>'
+                if page_num:
+                    page_info = f" &nbsp;|&nbsp; 📍 第 {page_num} 页"
+        elif source_url:
+            pdf_link = f'<a href="{html.escape(source_url)}" target="_blank">查看原文</a>'
+
         full_md = load_search_result_article(r)
         full_html = markdown.markdown(
             full_md, extensions=["fenced_code", "tables"]
@@ -95,10 +108,10 @@ def do_search(query: str, top_k: int, column_filter: str) -> str:
             f"""
         <div style="border:1px solid #ddd; padding:15px; margin:10px 0; border-radius:8px;">
             <h3 style="margin:0 0 8px 0;">{html.escape(r.get('article_title', ''))}</h3>
-            <div style="color:#666; margin-bottom:8px;">
-                专栏: {html.escape(r.get('column', ''))} &nbsp;|&nbsp;
-                相似度: {score:.3f} &nbsp;|&nbsp; {url_link}
+            <div style="color:#666; margin-bottom:8px; font-size:0.9em;">
+                相似度: {score:.3f} &nbsp;|&nbsp; {pdf_link}{page_info}
             </div>
+            <div style="color:#999; font-size:0.8em; margin-bottom:6px;">{html.escape(heading_path)}</div>
             <div style="color:#333; line-height:1.6;">{snippet}</div>
             <details style="margin-top:10px;">
                 <summary>展开全文</summary>
@@ -333,5 +346,5 @@ if __name__ == "__main__":
     demo.launch(
         server_name=GRADIO_HOST,
         server_port=GRADIO_PORT,
-        allowed_paths=[IMAGES_DIR],
+        allowed_paths=[IMAGES_DIR, PDF_DIR],
     )
