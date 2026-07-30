@@ -100,22 +100,20 @@ def do_search(query: str, top_k: int, column_filter: str) -> str:
                 filename = os.path.basename(pdf_path)
                 safe_name = html.escape(filename)
                 if page_num:
-                    href = f"/pdf-file/{safe_name}#page={page_num}"
+                    view_url = f"/pdf-viewer/{safe_name}?page={page_num}"
+                    href = f"/pdf-file/{safe_name}"
                     page_info = f" &nbsp;|&nbsp; 📍 第 {page_num} 页"
                 else:
+                    view_url = f"/pdf-viewer/{safe_name}"
                     href = f"/pdf-file/{safe_name}"
-                pdf_link = f'<a href="{href}" target="_blank" style="color:#1a73e8;">📄 在新标签页打开 PDF</a>'
+                pdf_link = f'<a href="{html.escape(view_url)}" target="_blank" style="color:#1a73e8;">📄 在新标签页打开（跳至指定页）</a>'
                 pdf_embed = f'''
-                <details style="margin-top:8px;">
-                    <summary>📖 内嵌 PDF 查看（第{page_num}页）</summary>
-                    <embed src="{href}" type="application/pdf"
-                        style="width:100%; height:600px; border:1px solid #ddd; margin-top:8px;">
-                </details>''' if page_num else f'''
-                <details style="margin-top:8px;">
-                    <summary>📖 内嵌 PDF 查看</summary>
-                    <embed src="{href}" type="application/pdf"
-                        style="width:100%; height:600px; border:1px solid #ddd; margin-top:8px;">
-                </details>'''
+                <details style="margin-top:8px;" open>
+                    <summary>📖 内嵌查看（第{page_num}页）</summary>
+                    <iframe src="{html.escape(view_url)}"
+                        style="width:100%; height:650px; border:1px solid #ddd; margin-top:8px;">
+                    </iframe>
+                </details>''' if page_num else ""
         elif source_url:
             pdf_link = f'<a href="{html.escape(source_url)}" target="_blank">查看原文</a>'
         elif source_url:
@@ -397,16 +395,50 @@ if __name__ == "__main__":
                 resp = _serve_pdf_file(filename)
                 if resp is not None:
                     return resp
-            # /pdf-viewer/xxx.pdf?page=N → 返回内嵌 iframe 页面
+            # /pdf-viewer/xxx.pdf?page=N → PDF.js 查看器（支持页码跳转）
             elif path.startswith("/pdf-viewer/"):
                 filename = unquote(path[len("/pdf-viewer/"):])
-                page = request.query_params.get("page", "")
-                fragment = f"#page={page}" if page else ""
-                pdf_url = f"/pdf-file/{filename}{fragment}"
+                page = request.query_params.get("page", "1")
                 return HTMLResponse(f"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>{filename}</title>
-<style>body{{margin:0;background:#333}}iframe{{width:100vw;height:100vh;border:none}}</style></head>
-<body><iframe src="{pdf_url}"></iframe></body></html>""")
+<style>
+  body{{margin:0;background:#525659;display:flex;flex-direction:column;height:100vh}}
+  #toolbar{{padding:8px 16px;background:#323639;color:#fff;font:14px sans-serif;display:flex;align-items:center;gap:12px}}
+  #toolbar a{{color:#8ab4f8}}
+  #viewer{{flex:1;overflow:auto}}
+  canvas{{display:block;margin:20px auto;box-shadow:0 2px 8px rgba(0,0,0,.3)}}
+</style></head>
+<body>
+<div id="toolbar">
+  <span>{filename}</span>
+  <span id="pageInfo"></span>
+  <a href="/pdf-file/{filename}">⬇ 下载</a>
+</div>
+<div id="viewer"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script>
+pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+const url='/pdf-file/{filename}';
+const targetPage=parseInt('{page}')||1;
+pdfjsLib.getDocument(url).promise.then(function(pdf){{
+  document.getElementById('pageInfo').textContent='第 '+targetPage+' / '+pdf.numPages+' 页';
+  function render(pageNum){{
+    pdf.getPage(pageNum).then(function(page){{
+      var scale=1.5;
+      var viewport=page.getViewport({{scale:scale}});
+      var canvas=document.createElement('canvas');
+      canvas.width=viewport.width;
+      canvas.height=viewport.height;
+      document.getElementById('viewer').appendChild(canvas);
+      page.render({{canvasContext:canvas.getContext('2d'),viewport:viewport}});
+    }});
+  }}
+  render(targetPage);
+  // 继续渲染后续几页
+  for(var i=targetPage+1;i<=Math.min(targetPage+4,pdf.numPages);i++)render(i);
+}});
+</script>
+</body></html>""")
             return await call_next(request)
 
     app.add_middleware(PDFMiddleware)
