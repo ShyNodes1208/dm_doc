@@ -10,6 +10,8 @@ import sys
 
 import gradio as gr
 import markdown
+import uvicorn
+from fastapi import FastAPI
 from starlette.staticfiles import StaticFiles
 
 # 项目根目录加入 path
@@ -348,10 +350,8 @@ if __name__ == "__main__":
     warmup()
     print("模型就绪，启动界面...")
     demo = build_ui()
-    # 挂载 PDF 静态路由，浏览器可直接打开并跳转页码
-    demo.app.mount("/pdf", StaticFiles(directory=PDF_DIR), name="pdf")
-    demo.launch(
-        server_name=GRADIO_HOST,
-        server_port=GRADIO_PORT,
-        allowed_paths=[IMAGES_DIR],
-    )
+    # 用 FastAPI 包装，挂载 PDF 静态路由（inline 打开，支持 #page=N 跳转）
+    app = FastAPI()
+    app = gr.mount_gradio_app(app, demo, path="/")
+    app.mount("/pdf", StaticFiles(directory=PDF_DIR), name="pdf")
+    uvicorn.run(app, host=GRADIO_HOST, port=GRADIO_PORT)
