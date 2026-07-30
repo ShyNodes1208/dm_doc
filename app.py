@@ -361,6 +361,20 @@ def build_ui() -> gr.Blocks:
     return demo
 
 
+def _serve_pdf_file(filename: str) -> FileResponse | None:
+    """安全地返回 PDF 文件响应。"""
+    filepath = os.path.join(PDF_DIR, filename)
+    if not os.path.isfile(filepath):
+        return None
+    try:
+        if os.path.commonpath([PDF_DIR, os.path.realpath(filepath)]) != PDF_DIR:
+            return None
+    except ValueError:
+        return None
+    return FileResponse(filepath, media_type="application/pdf",
+                       headers={"Content-Disposition": "inline"})
+
+
 if __name__ == "__main__":
     print("预加载模型...")
     warmup()
@@ -368,38 +382,32 @@ if __name__ == "__main__":
     demo = build_ui()
 
     app = FastAPI()
-
-    # PDF 查看器页面 — iframe 内嵌 PDF，浏览器不触发下载
-    @app.get("/pdf-viewer/{filename:path}")
-    async def pdf_viewer(filename: str, request: Request):
-        page = request.query_params.get("page", "")
-        fragment = f"#page={page}" if page else ""
-        pdf_url = f"/pdf-file/{filename}{fragment}"
-        html = f"""<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>{filename}</title>
-<style>
-  body {{ margin:0; padding:0; background:#333; }}
-  iframe {{ width:100vw; height:100vh; border:none; }}
-</style></head>
-<body>
-  <iframe src="{pdf_url}"></iframe>
-</body></html>"""
-        return HTMLResponse(html)
-
-    # PDF 文件服务 — Content-Disposition: inline 强制浏览器内嵌
-    @app.get("/pdf-file/{filename:path}")
-    async def pdf_file(filename: str):
-        filepath = os.path.join(PDF_DIR, filename)
-        if not os.path.isfile(filepath):
-            return {"detail": "Not Found"}
-        # 防止路径穿越
-        if os.path.commonpath([PDF_DIR, os.path.realpath(filepath)]) != PDF_DIR:
-            return {"detail": "Not Found"}
-        return FileResponse(
-            filepath,
-            media_type="application/pdf",
-            headers={"Content-Disposition": "inline"},
-        )
-
     gr.mount_gradio_app(app, demo, path="/")
+
+    # ASGI 中间件：在 Gradio 之前拦截 PDF 请求
+    from starlette.middleware.base import BaseHTTPMiddleware
+    from urllib.parse import unquote
+
+    class PDFMiddleware(BaseHTTPMiddleware):
+        async def dispatch(self, request: Request, call_next):
+            path = request.url.path
+            # /pdf-file/xxx.pdf → 返回 inline PDF
+            if path.startswith("/pdf-file/"):
+                filename = unquote(path[len("/pdf-file/"):])
+                resp = _serve_pdf_file(filename)
+                if resp is not None:
+                    return resp
+            # /pdf-viewer/xxx.pdf?page=N → 返回内嵌 iframe 页面
+            elif path.startswith("/pdf-viewer/"):
+                filename = unquote(path[len("/pdf-viewer/"):])
+                page = request.query_params.get("page", "")
+                fragment = f"#page={page}" if page else ""
+                pdf_url = f"/pdf-file/{filename}{fragment}"
+                return HTMLResponse(f"""<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>{filename}</title>
+<style>body{{margin:0;background:#333}}iframe{{width:100vw;height:100vh;border:none}}</style></head>
+<body><iframe src="{pdf_url}"></iframe></body></html>""")
+            return await call_next(request)
+
+    app.add_middleware(PDFMiddleware)
     uvicorn.run(app, host=GRADIO_HOST, port=GRADIO_PORT)
