@@ -9,6 +9,7 @@ import re
 import sys
 
 import gradio as gr
+import markdown
 
 # 项目根目录加入 path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -85,7 +86,10 @@ def do_search(query: str, top_k: int, column_filter: str) -> str:
             if source_url
             else ""
         )
-        full_text = html.escape(load_search_result_article(r))
+        full_md = load_search_result_article(r)
+        full_html = markdown.markdown(
+            full_md, extensions=["fenced_code", "tables"]
+        )
 
         html_parts.append(
             f"""
@@ -98,7 +102,7 @@ def do_search(query: str, top_k: int, column_filter: str) -> str:
             <div style="color:#333; line-height:1.6;">{snippet}</div>
             <details style="margin-top:10px;">
                 <summary>展开全文</summary>
-                <div style="white-space: pre-wrap; margin-top:10px; font-size:0.9em;">{full_text}</div>
+                <div style="margin-top:10px; font-size:0.9em; line-height:1.7;">{full_html}</div>
             </details>
         </div>
         """
@@ -201,7 +205,7 @@ def article_source_url(article_text: str) -> str:
 
 
 def load_search_result_article(result: dict) -> str:
-    """根据搜索结果的来源 URL 加载整篇 Markdown。"""
+    """根据搜索结果的来源 URL 加载整篇 Markdown（去除 frontmatter + 渲染图片）。"""
     source_url = result.get("source_url", "")
     id_match = re.search(r"/article/details/(\d+)", source_url)
     suffix = f"_{id_match.group(1)}.md" if id_match else ""
@@ -220,7 +224,8 @@ def load_search_result_article(result: dict) -> str:
             if (suffix and filename.endswith(suffix)) or (
                 source_url and article_source_url(article) == source_url
             ):
-                return article
+                _, body = parse_frontmatter(article)
+                return render_local_images(body)
     return result.get("text", "")
 
 
