@@ -10,6 +10,7 @@ import sys
 
 import gradio as gr
 import markdown
+from starlette.staticfiles import StaticFiles
 
 # 项目根目录加入 path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -93,7 +94,9 @@ def do_search(query: str, top_k: int, column_filter: str) -> str:
             if parsed:
                 pdf_path = parsed.group(1)
                 page_num = parsed.group(2)
-                href = f"/gradio_api/file={html.escape(pdf_path)}"
+                # 用 /pdf/ 静态路由替代 gradio_api/file（后者强制下载）
+                filename = os.path.basename(pdf_path)
+                href = f"/pdf/{html.escape(filename)}"
                 if page_num:
                     href += f"#page={page_num}"
                     page_info = f" &nbsp;|&nbsp; 📍 第 {page_num} 页"
@@ -345,8 +348,10 @@ if __name__ == "__main__":
     warmup()
     print("模型就绪，启动界面...")
     demo = build_ui()
+    # 挂载 PDF 静态路由，浏览器可直接打开并跳转页码
+    demo.mount("/pdf", StaticFiles(directory=PDF_DIR), name="pdf")
     demo.launch(
         server_name=GRADIO_HOST,
         server_port=GRADIO_PORT,
-        allowed_paths=[IMAGES_DIR, PDF_DIR],
+        allowed_paths=[IMAGES_DIR],
     )
