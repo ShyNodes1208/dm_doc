@@ -88,24 +88,36 @@ def do_search(query: str, top_k: int, column_filter: str) -> str:
         source_url = r.get("source_url", "")
         heading_path = r.get("heading_path", "")
 
-        # 解析 PDF 路径和页码，生成可点击的链接
+        # 解析 PDF 路径和页码
+        pdf_embed = ""
         pdf_link = ""
         page_info = ""
         if source_url.startswith("file://"):
-            # file:///path/to/dm_doc/xxx.pdf#page=N
             parsed = re.match(r"file://(.+?)(?:#page=(\d+))?$", source_url)
             if parsed:
                 pdf_path = parsed.group(1)
                 page_num = parsed.group(2)
                 filename = os.path.basename(pdf_path)
+                safe_name = html.escape(filename)
                 if page_num:
-                    href = f"/pdf-viewer/{html.escape(filename)}?page={page_num}"
-                else:
-                    href = f"/pdf-viewer/{html.escape(filename)}"
-                if page_num:
-                    href += f"#page={page_num}"
+                    href = f"/pdf-file/{safe_name}#page={page_num}"
                     page_info = f" &nbsp;|&nbsp; 📍 第 {page_num} 页"
-                pdf_link = f'<a href="{href}" target="_blank" style="color:#1a73e8;">📄 打开 PDF（跳至第{page_num}页）</a>' if page_num else f'<a href="{href}" target="_blank" style="color:#1a73e8;">📄 打开 PDF</a>'
+                else:
+                    href = f"/pdf-file/{safe_name}"
+                pdf_link = f'<a href="{href}" target="_blank" style="color:#1a73e8;">📄 在新标签页打开 PDF</a>'
+                pdf_embed = f'''
+                <details style="margin-top:8px;">
+                    <summary>📖 内嵌 PDF 查看（第{page_num}页）</summary>
+                    <embed src="{href}" type="application/pdf"
+                        style="width:100%; height:600px; border:1px solid #ddd; margin-top:8px;">
+                </details>''' if page_num else f'''
+                <details style="margin-top:8px;">
+                    <summary>📖 内嵌 PDF 查看</summary>
+                    <embed src="{href}" type="application/pdf"
+                        style="width:100%; height:600px; border:1px solid #ddd; margin-top:8px;">
+                </details>'''
+        elif source_url:
+            pdf_link = f'<a href="{html.escape(source_url)}" target="_blank">查看原文</a>'
         elif source_url:
             pdf_link = f'<a href="{html.escape(source_url)}" target="_blank">查看原文</a>'
 
@@ -127,6 +139,7 @@ def do_search(query: str, top_k: int, column_filter: str) -> str:
                 <summary>展开全文</summary>
                 <div style="margin-top:10px; font-size:0.9em; line-height:1.7;">{full_html}</div>
             </details>
+            {pdf_embed}
         </div>
         """
         )
