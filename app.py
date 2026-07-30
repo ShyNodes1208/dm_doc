@@ -349,7 +349,7 @@ if __name__ == "__main__":
     print("模型就绪，启动界面...")
     demo = build_ui()
     # 挂载 PDF 静态路由，浏览器可直接打开并跳转页码
-    demo.mount("/pdf", StaticFiles(directory=PDF_DIR), name="pdf")
+    demo.app.mount("/pdf", StaticFiles(directory=PDF_DIR), name="pdf")
     demo.launch(
         server_name=GRADIO_HOST,
         server_port=GRADIO_PORT,
