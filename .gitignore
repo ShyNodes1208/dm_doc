@@ -1,4 +1,4 @@
-# 数据文件（太大，不提交）
+# 数据文件（不提交）
 data/
 dm_doc/
 lancedb_data/
@@ -16,7 +16,7 @@ __pycache__/
 # gstack
 .gstack/
 
-# 环境变量（含 API key）
+# 环境变量
 .env
 
 # 临时文件
