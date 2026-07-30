@@ -27,7 +27,7 @@ from scripts.config import (  # noqa: E402
     SEARCH_SNIPPET_LENGTH,
 )
 from scripts.chunk import parse_frontmatter  # noqa: E402
-from scripts.embed import search  # noqa: E402
+from scripts.embed import search, warmup  # noqa: E402
 
 
 def query_keywords(query: str) -> list[str]:
@@ -326,6 +326,9 @@ def build_ui() -> gr.Blocks:
 
 
 if __name__ == "__main__":
+    print("预加载模型...")
+    warmup()
+    print("模型就绪，启动界面...")
     demo = build_ui()
     demo.launch(
         server_name=GRADIO_HOST,

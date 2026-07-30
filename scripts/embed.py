@@ -109,6 +109,14 @@ def embed_and_store() -> int:
     return len(records)
 
 
+def warmup() -> None:
+    """预加载模型和 LanceDB 连接，避免首次搜索等待。"""
+    get_model()
+    db = lancedb.connect(LANCE_DIR)
+    if LANCE_TABLE_NAME in db.list_tables():
+        db.open_table(LANCE_TABLE_NAME)
+
+
 def search(
     query: str, top_k: int = 10, column_filter: str | None = None
 ) -> list[dict]:
