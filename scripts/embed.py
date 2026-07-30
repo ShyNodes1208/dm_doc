@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 
 import lancedb
@@ -117,10 +118,44 @@ def warmup() -> None:
         db.open_table(LANCE_TABLE_NAME)
 
 
+def _keyword_score(text: str, query: str) -> float:
+    """计算关键词匹配分数（0~1）。"""
+    q_lower = query.lower()
+    t_lower = text.lower()
+    # 精确匹配
+    if q_lower in t_lower:
+        return 1.0
+    # 分词匹配
+    tokens = re.findall(r"[a-zA-Z0-9_]+|[一-鿿]+", query)
+    if not tokens:
+        return 0.0
+    matched = sum(1 for t in tokens if t.lower() in t_lower)
+    return matched / len(tokens) if tokens else 0.0
+
+
+def _keyword_search(table, query: str, top_k: int) -> list[dict]:
+    """关键词精确搜索：全表扫描找包含 query 的 chunk。"""
+    arrow_table = table.to_arrow()
+    q_lower = query.lower()
+    results: list[dict] = []
+    for batch in arrow_table.to_batches(1000):
+        text_col = batch.column("text")
+        for i in range(batch.num_rows):
+            if q_lower in text_col[i].as_py().lower():
+                row = {col: batch.column(col)[i].as_py() for col in batch.schema.names}
+                row["_keyword_score"] = 1.0
+                results.append(row)
+                if len(results) >= top_k:
+                    break
+        if len(results) >= top_k:
+            break
+    return results
+
+
 def search(
     query: str, top_k: int = 10, column_filter: str | None = None
 ) -> list[dict]:
-    """语义搜索。column_filter 为 None 时搜索全部，否则只搜指定专栏。"""
+    """混合搜索：关键词精确匹配优先 + 语义补充，专业术语不丢失。"""
     model = get_model()
     db = lancedb.connect(LANCE_DIR)
 
@@ -130,24 +165,38 @@ def search(
     table = db.open_table(LANCE_TABLE_NAME)
     query_vec = model.encode(query, normalize_embeddings=True)
 
-    search_builder = table.search(query_vec).metric(SIMILARITY_METRIC)
+    # 1. 关键词精确匹配
+    keyword_results = _keyword_search(table, query, top_k)
 
+    # 2. 语义搜索补充
+    search_builder = table.search(query_vec).metric(SIMILARITY_METRIC)
     if column_filter:
-        # 转义单引号防止注入
         safe_filter = column_filter.replace("'", "''")
         search_builder = search_builder.where(f"column = '{safe_filter}'")
+    semantic_results = search_builder.limit(max(top_k * 3, 100)).to_list()
 
-    # 先取更多结果，后续按文章去重
-    results = search_builder.limit(top_k * 3).to_list()
+    # 3. 合并：关键词结果优先，语义结果补足
+    seen_keys: set[str] = set()
+    merged: list[dict] = []
 
-    # 按文章去重：同篇文章只保留最相关（距离最小）的 chunk
-    seen: dict[str, dict] = {}
-    for r in results:
+    for r in keyword_results:
         key = f"{r.get('article_title', '')}|{r.get('source_url', '')}"
-        if key not in seen or r.get("_distance", 1.0) < seen[key].get("_distance", 1.0):
-            seen[key] = r
+        if key not in seen_keys:
+            seen_keys.add(key)
+            r["_hybrid_score"] = 1.0  # 精确匹配给满分
+            merged.append(r)
 
-    return sorted(seen.values(), key=lambda r: r.get("_distance", 1.0))[:top_k]
+    for r in semantic_results:
+        key = f"{r.get('article_title', '')}|{r.get('source_url', '')}"
+        if key not in seen_keys:
+            seen_keys.add(key)
+            kw = _keyword_score(r.get("text", ""), query)
+            semantic = 1.0 - r.get("_distance", 1.0)
+            r["_hybrid_score"] = semantic * 0.7 + kw * 0.3
+            merged.append(r)
+
+    merged.sort(key=lambda r: r.get("_hybrid_score", 0), reverse=True)
+    return merged[:top_k]
 
 
 def main() -> None:
