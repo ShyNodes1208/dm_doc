@@ -1,0 +1,24 @@
+# 数据文件（太大，不提交）
+data/
+dm_doc/
+lancedb_data/
+models/
+
+# 日志
+logs/
+*.log
+
+# Python
+__pycache__/
+.venv/
+*.pyc
+
+# gstack
+.gstack/
+
+# 环境变量（含 API key）
+.env
+
+# 临时文件
+*.tmp
+/tmp/
