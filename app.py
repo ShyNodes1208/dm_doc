@@ -351,7 +351,8 @@ if __name__ == "__main__":
     print("模型就绪，启动界面...")
     demo = build_ui()
     # 用 FastAPI 包装，挂载 PDF 静态路由（inline 打开，支持 #page=N 跳转）
+    # 注意：/pdf 必须在 Gradio 之前挂载，否则 Gradio catch-all 会拦截
     app = FastAPI()
-    app = gr.mount_gradio_app(app, demo, path="/")
     app.mount("/pdf", StaticFiles(directory=PDF_DIR), name="pdf")
+    gr.mount_gradio_app(app, demo, path="/")
     uvicorn.run(app, host=GRADIO_HOST, port=GRADIO_PORT)
