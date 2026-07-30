@@ -24,7 +24,8 @@ LANCE_DIR = os.path.join(BASE_DIR, "lancedb_data")
 MODEL_DIR = os.path.join(BASE_DIR, "models")
 
 # Firecrawl
-FIRECRAWL_API_URL = "http://localhost:3002"
+FIRECRAWL_API_URL = os.environ.get("FIRECRAWL_API_URL", "http://localhost:3002")
+FIRECRAWL_API_KEY = os.environ.get("FIRECRAWL_API_KEY", "")
 FIRECRAWL_MAP_LIMIT = 200
 
 # Chunking

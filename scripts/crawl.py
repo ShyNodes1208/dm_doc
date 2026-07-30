@@ -24,6 +24,7 @@ from config import (  # noqa: E402
     CRAWL_TIMEOUT,
     EXPECTED_ARTICLE_COUNT,
     FILENAME_MAX_LENGTH,
+    FIRECRAWL_API_KEY,
     FIRECRAWL_API_URL,
     FIRECRAWL_MAP_LIMIT,
     HTTP_TIMEOUT,
@@ -82,7 +83,10 @@ def extract_article_id(url: str) -> str:
 
 def get_firecrawl_app() -> FirecrawlApp:
     """初始化 Firecrawl 客户端。"""
-    return FirecrawlApp(api_url=FIRECRAWL_API_URL)
+    kwargs = {"api_url": FIRECRAWL_API_URL}
+    if FIRECRAWL_API_KEY:
+        kwargs["api_key"] = FIRECRAWL_API_KEY
+    return FirecrawlApp(**kwargs)
 
 
 def discover_urls_via_map(app: FirecrawlApp) -> list[str]:
