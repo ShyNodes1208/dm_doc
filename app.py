@@ -11,7 +11,8 @@ import sys
 import gradio as gr
 import markdown
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, HTMLResponse
 from starlette.staticfiles import StaticFiles
 
 # 项目根目录加入 path
@@ -96,9 +97,11 @@ def do_search(query: str, top_k: int, column_filter: str) -> str:
             if parsed:
                 pdf_path = parsed.group(1)
                 page_num = parsed.group(2)
-                # 用 /pdf/ 静态路由替代 gradio_api/file（后者强制下载）
                 filename = os.path.basename(pdf_path)
-                href = f"/pdf/{html.escape(filename)}"
+                if page_num:
+                    href = f"/pdf-viewer/{html.escape(filename)}?page={page_num}"
+                else:
+                    href = f"/pdf-viewer/{html.escape(filename)}"
                 if page_num:
                     href += f"#page={page_num}"
                     page_info = f" &nbsp;|&nbsp; 📍 第 {page_num} 页"
@@ -350,9 +353,40 @@ if __name__ == "__main__":
     warmup()
     print("模型就绪，启动界面...")
     demo = build_ui()
-    # 用 FastAPI 包装，挂载 PDF 静态路由（inline 打开，支持 #page=N 跳转）
-    # 注意：/pdf 必须在 Gradio 之前挂载，否则 Gradio catch-all 会拦截
+
     app = FastAPI()
-    app.mount("/pdf", StaticFiles(directory=PDF_DIR), name="pdf")
+
+    # PDF 查看器页面 — iframe 内嵌 PDF，浏览器不触发下载
+    @app.get("/pdf-viewer/{filename:path}")
+    async def pdf_viewer(filename: str, request: Request):
+        page = request.query_params.get("page", "")
+        fragment = f"#page={page}" if page else ""
+        pdf_url = f"/pdf-file/{filename}{fragment}"
+        html = f"""<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>{filename}</title>
+<style>
+  body {{ margin:0; padding:0; background:#333; }}
+  iframe {{ width:100vw; height:100vh; border:none; }}
+</style></head>
+<body>
+  <iframe src="{pdf_url}"></iframe>
+</body></html>"""
+        return HTMLResponse(html)
+
+    # PDF 文件服务 — Content-Disposition: inline 强制浏览器内嵌
+    @app.get("/pdf-file/{filename:path}")
+    async def pdf_file(filename: str):
+        filepath = os.path.join(PDF_DIR, filename)
+        if not os.path.isfile(filepath):
+            return {"detail": "Not Found"}
+        # 防止路径穿越
+        if os.path.commonpath([PDF_DIR, os.path.realpath(filepath)]) != PDF_DIR:
+            return {"detail": "Not Found"}
+        return FileResponse(
+            filepath,
+            media_type="application/pdf",
+            headers={"Content-Disposition": "inline"},
+        )
+
     gr.mount_gradio_app(app, demo, path="/")
     uvicorn.run(app, host=GRADIO_HOST, port=GRADIO_PORT)
