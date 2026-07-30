@@ -55,8 +55,14 @@ def extract_pages(pdf_path: str) -> list[dict]:
     filename = os.path.basename(pdf_path)
     pages: list[dict] = []
 
-    # 尝试提取 PDF 标题（第一页大字或文档属性）
-    pdf_title = doc.metadata.get("title", "") or os.path.splitext(filename)[0]
+    # 优先用文件名，元数据标题仅作备选（很多 PDF 元数据是"目录"等泛用标题）
+    filename_stem = os.path.splitext(filename)[0]
+    meta_title = doc.metadata.get("title", "") or ""
+    # 元数据标题太短或太泛用（≤8字 或 等于"目录"）则忽略
+    if meta_title and len(meta_title) > 8 and meta_title != "目录":
+        pdf_title = meta_title
+    else:
+        pdf_title = filename_stem
 
     for i, page in enumerate(doc):
         text = page.get_text("text")
