@@ -20,6 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from config import (  # noqa: E402
     BLOG_COLUMNS,
     BLOG_URL,
+    CRAWL_DELAY,
     CRAWL_TIMEOUT,
     EXPECTED_ARTICLE_COUNT,
     FILENAME_MAX_LENGTH,
@@ -587,12 +588,14 @@ def main() -> None:
     success_count = 0
     fail_count = 0
 
-    log(f"\n开始批量爬取 {total} 篇文章...\n")
+    log(f"\n开始批量爬取 {total} 篇文章（间隔 {CRAWL_DELAY}s）...\n")
     for i, url in enumerate(urls, 1):
         if crawl_one(app, url, url_to_column, i, total):
             success_count += 1
         else:
             fail_count += 1
+        if i < total:
+            time.sleep(CRAWL_DELAY)
 
     log(f"\n===== 汇总 =====")
     log(f"成功: {success_count} 篇")
