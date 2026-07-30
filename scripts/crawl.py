@@ -355,10 +355,14 @@ def cleanup_legacy_article_files(
     source_url: str,
     article_id: str,
     new_filename: str,
+    column: str,
 ) -> None:
     """删除同篇文章的旧格式文件，避免 标题.md 与 标题_ID.md 并存。"""
-    title_part = new_filename.rsplit(f"_{article_id}.md", 1)[0]
-    old_title_filename = f"{title_part}.md" if title_part else None
+    target_col_dir = os.path.join(MARKDOWN_DIR, column)
+    preserve_dirs = {
+        os.path.realpath(RAW_DIR),
+        os.path.realpath(target_col_dir),
+    }
 
     scan_dirs = [RAW_DIR]
     scan_dirs.extend(
@@ -369,17 +373,24 @@ def cleanup_legacy_article_files(
     for directory in scan_dirs:
         if not os.path.isdir(directory):
             continue
+        real_dir = os.path.realpath(directory)
         for name in os.listdir(directory):
-            if not name.endswith(".md") or name == new_filename:
+            if not name.endswith(".md"):
                 continue
+            # 仅跳过即将写入的目标专栏目录和 RAW_DIR 中的新文件名
+            if name == new_filename and real_dir in preserve_dirs:
+                continue
+
             path = os.path.join(directory, name)
+            file_url = read_source_url_from_file(path)
+
             should_remove = False
-            if name.endswith(f"_{article_id}.md") and name != new_filename:
+            if name.endswith(f"_{article_id}.md"):
                 should_remove = True
-            elif old_title_filename and name == old_title_filename:
+            elif file_url == source_url:
+                # 含旧格式 标题.md：须 frontmatter source_url 一致，避免同标题跨专栏误删
                 should_remove = True
-            elif read_source_url_from_file(path) == source_url:
-                should_remove = True
+
             if should_remove:
                 os.remove(path)
 
@@ -394,7 +405,7 @@ def save_article(
     """保存 raw 和整理后的 Markdown 文件。"""
     article_id = extract_article_id(source_url)
     filename = f"{sanitize_filename(title)}_{article_id}.md"
-    cleanup_legacy_article_files(source_url, article_id, filename)
+    cleanup_legacy_article_files(source_url, article_id, filename, column)
     frontmatter = build_frontmatter(title, source_url, column)
 
     raw_path = os.path.join(RAW_DIR, filename)
