@@ -223,20 +223,72 @@ def dedupe_urls_by_article_id(
     )
 
 
+def discover_urls_via_scrape(app: FirecrawlApp) -> list[str]:
+    """通过 Firecrawl scrape 渲染博客首页，提取文章链接（绕过 Cloudflare）。"""
+    log("正在通过 Firecrawl scrape 发现文章 URL...")
+    seen: set[str] = set()
+    urls: list[str] = []
+    for page in range(1, 20):
+        page_url = f"{BLOG_URL}?page={page}"
+        try:
+            result = app.scrape_url(
+                page_url,
+                formats=["markdown"],
+                only_main_content=False,
+                wait_for=3000,
+            )
+            md = (
+                result.markdown
+                if hasattr(result, "markdown")
+                else result.get("markdown", "")
+            )
+            found = sorted(set(ARTICLE_URL_PATTERN.findall(md)))
+            new = [u for u in found if extract_article_id(u) not in seen
+                   and extract_article_id(u) != "unknown"]
+            if not new and page > 1:
+                break
+            for u in new:
+                seen.add(extract_article_id(u))
+            urls.extend(new)
+            log(f"  第 {page} 页: {len(new)} 篇 (累计 {len(urls)})")
+        except Exception as e:
+            log(f"  第 {page} 页失败: {e}")
+            if page == 1:
+                raise
+            break
+    log(f"Firecrawl scrape 共发现 {len(urls)} 篇文章 URL")
+    return urls
+
+
 def discover_all_urls(app: FirecrawlApp, *, require_full_count: bool = False) -> list[str]:
-    """综合多种方式发现文章 URL。"""
-    api_urls = fetch_urls_via_csdn_api()
+    """综合多种方式发现文章 URL：优先 Firecrawl scrape，备选 map + API。"""
     try:
-        map_urls = discover_urls_via_map(app)
+        urls = discover_urls_via_scrape(app)
     except Exception as e:
-        log(f"Firecrawl map 请求失败: {e}")
-        map_urls = []
-    urls = dedupe_urls_by_article_id(api_urls, map_urls)
-    log(f"双源合并后共 {len(urls)} 篇文章（按 article_id 去重）")
+        log(f"Firecrawl scrape 失败: {e}，尝试备选方案...")
+        api_urls = fetch_urls_via_csdn_api()
+        try:
+            map_urls = discover_urls_via_map(app)
+        except Exception as ex:
+            log(f"Firecrawl map 请求失败: {ex}")
+            map_urls = []
+        urls = dedupe_urls_by_article_id(api_urls, map_urls)
+    else:
+        # 用 api 结果做 URL 优先（确定性更强），同时合并 map
+        try:
+            api_urls = fetch_urls_via_csdn_api()
+        except Exception:
+            api_urls = []
+        try:
+            map_urls = discover_urls_via_map(app)
+        except Exception:
+            map_urls = []
+        urls = dedupe_urls_by_article_id(api_urls, map_urls + urls)
+    log(f"合并后共 {len(urls)} 篇文章（按 article_id 去重）")
     if require_full_count and len(urls) < EXPECTED_ARTICLE_COUNT:
         raise RuntimeError(
             f"只发现 {len(urls)} 篇文章，少于预期的 {EXPECTED_ARTICLE_COUNT} 篇；"
-            "为避免静默漏爬，已停止，请检查 CSDN API 和 Firecrawl map"
+            "为避免静默漏爬，已停止，请检查 CSDN API 和 Firecrawl"
         )
     return urls
 
