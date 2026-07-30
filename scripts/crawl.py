@@ -204,10 +204,16 @@ def fetch_urls_via_csdn_api() -> list[str]:
     return sorted(set(urls))
 
 
-def dedupe_urls_by_article_id(urls: list[str]) -> list[str]:
-    """按 article_id 去重，避免 http/https 或参数差异导致重复计数与文件覆盖。"""
+def dedupe_urls_by_article_id(
+    api_urls: list[str], map_urls: list[str]
+) -> list[str]:
+    """按 article_id 去重；同一 ID 优先保留 CSDN API 的 URL。"""
     by_id: dict[str, str] = {}
-    for url in urls:
+    for url in map_urls:
+        article_id = extract_article_id(url)
+        key = article_id if article_id != "unknown" else url
+        by_id[key] = url
+    for url in api_urls:
         article_id = extract_article_id(url)
         key = article_id if article_id != "unknown" else url
         by_id[key] = url
@@ -225,8 +231,7 @@ def discover_all_urls(app: FirecrawlApp, *, require_full_count: bool = False) ->
     except Exception as e:
         log(f"Firecrawl map 请求失败: {e}")
         map_urls = []
-    merged = list(set(api_urls) | set(map_urls))
-    urls = dedupe_urls_by_article_id(merged)
+    urls = dedupe_urls_by_article_id(api_urls, map_urls)
     log(f"双源合并后共 {len(urls)} 篇文章（按 article_id 去重）")
     if require_full_count and len(urls) < EXPECTED_ARTICLE_COUNT:
         raise RuntimeError(

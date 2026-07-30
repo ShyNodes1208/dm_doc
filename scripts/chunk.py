@@ -62,13 +62,17 @@ def extract_source_url(frontmatter: dict[str, str], md_text: str) -> str:
     return match.group(0) if match else ""
 
 
+def match_fence_line(line: str) -> re.Match[str] | None:
+    """匹配 fenced code 行（CommonMark 允许最多 3 个前导空格）。"""
+    return re.match(r"^( {0,3})(`{3,}|~{3,})", line)
+
+
 def is_closing_fence(line: str, opening_marker: str) -> bool:
     """判断是否为合法的 closing fence（marker 后仅允许空白）。"""
-    stripped = line.lstrip()
-    match = re.match(r"^(`{3,}|~{3,})(.*)$", stripped)
+    match = re.match(r"^( {0,3})(`{3,}|~{3,})(.*)$", line)
     if not match:
         return False
-    marker, rest = match.group(1), match.group(2)
+    marker, rest = match.group(2), match.group(3)
     if marker[0] != opening_marker[0] or len(marker) < len(opening_marker):
         return False
     return rest.strip() == ""
@@ -84,10 +88,9 @@ def split_by_headings(md_text: str) -> list[dict]:
     fence_marker: str | None = None
 
     for line in md_text.split("\n"):
-        stripped = line.lstrip()
-        fence_match = re.match(r"^(`{3,}|~{3,})", stripped)
+        fence_match = match_fence_line(line)
         if fence_match:
-            marker = fence_match.group(1)
+            marker = fence_match.group(2)
             if fence_marker is None:
                 fence_marker = marker
             elif is_closing_fence(line, fence_marker):
@@ -108,8 +111,10 @@ def split_by_headings(md_text: str) -> list[dict]:
             current_heading = line
             if heading_match.group(1) == "##":
                 heading_stack = [line.strip()]
-            else:
+            elif heading_stack and heading_stack[0].startswith("## "):
                 heading_stack = heading_stack[:1] + [line.strip()]
+            else:
+                heading_stack = [line.strip()]
             current_heading_path = " > ".join(heading_stack)
             current_text = [line]
         else:
@@ -138,10 +143,10 @@ def is_single_code_block(content: str) -> bool:
     if start >= len(lines):
         return False
 
-    opener = re.match(r"^(`{3,}|~{3,})", lines[start].lstrip())
+    opener = match_fence_line(lines[start])
     if not opener:
         return False
-    opening_marker = opener.group(1)
+    opening_marker = opener.group(2)
     fence_open = True
 
     for line in lines[start + 1 :]:
@@ -190,9 +195,10 @@ def chunk_article(filepath: str) -> list[dict]:
 
     sections = split_by_headings(md_text)
 
-    has_headings = any(sec.get("heading") for sec in sections)
+    heading_count = sum(1 for sec in sections if sec.get("heading"))
     chunk_items: list[tuple[str, str]] = []
-    if not has_headings:
+    if heading_count < 2:
+        # 无标题或仅 1 个标题：全文固定长度兜底
         for text in chunk_section(
             {"heading": None, "content": md_text}, CHUNK_SIZE, CHUNK_OVERLAP
         ):

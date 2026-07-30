@@ -25,6 +25,7 @@ from scripts.config import (  # noqa: E402
     MIN_TOP_K,
     SEARCH_SNIPPET_LENGTH,
 )
+from scripts.chunk import parse_frontmatter  # noqa: E402
 from scripts.embed import search  # noqa: E402
 
 
@@ -193,6 +194,12 @@ def load_article(column: str, filename: str) -> str:
         return render_local_images(f.read())
 
 
+def article_source_url(article_text: str) -> str:
+    """从 frontmatter 精确读取 source_url。"""
+    meta, _ = parse_frontmatter(article_text)
+    return meta.get("source_url", "")
+
+
 def load_search_result_article(result: dict) -> str:
     """根据搜索结果的来源 URL 加载整篇 Markdown。"""
     source_url = result.get("source_url", "")
@@ -211,7 +218,7 @@ def load_search_result_article(result: dict) -> str:
             with open(filepath, "r", encoding="utf-8") as f:
                 article = f.read()
             if (suffix and filename.endswith(suffix)) or (
-                source_url and f"source_url: {source_url}" in article
+                source_url and article_source_url(article) == source_url
             ):
                 return article
     return result.get("text", "")
