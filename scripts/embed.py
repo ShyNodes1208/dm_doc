@@ -129,8 +129,17 @@ def search(
         safe_filter = column_filter.replace("'", "''")
         search_builder = search_builder.where(f"column = '{safe_filter}'")
 
-    results = search_builder.limit(top_k).to_list()
-    return results
+    # 先取更多结果，后续按文章去重
+    results = search_builder.limit(top_k * 3).to_list()
+
+    # 按文章去重：同篇文章只保留最相关（距离最小）的 chunk
+    seen: dict[str, dict] = {}
+    for r in results:
+        key = f"{r.get('article_title', '')}|{r.get('source_url', '')}"
+        if key not in seen or r.get("_distance", 1.0) < seen[key].get("_distance", 1.0):
+            seen[key] = r
+
+    return sorted(seen.values(), key=lambda r: r.get("_distance", 1.0))[:top_k]
 
 
 def main() -> None:
