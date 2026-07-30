@@ -21,7 +21,11 @@ from config import (  # noqa: E402
     BLOG_COLUMNS,
     BLOG_URL,
     CRAWL_TIMEOUT,
+    EXPECTED_ARTICLE_COUNT,
+    FILENAME_MAX_LENGTH,
     FIRECRAWL_API_URL,
+    FIRECRAWL_MAP_LIMIT,
+    HTTP_TIMEOUT,
     IMAGES_DIR,
     LOG_DIR,
     MARKDOWN_DIR,
@@ -62,7 +66,7 @@ def log_error(url: str, error: str) -> None:
         f.write(f"[{ts}] {url} - {error}\n")
 
 
-def sanitize_filename(name: str, max_len: int = 80) -> str:
+def sanitize_filename(name: str, max_len: int = FILENAME_MAX_LENGTH) -> str:
     """清理文件名中的非法字符。"""
     name = re.sub(r'[\\/:*?"<>|]', "_", name.strip())
     name = re.sub(r"\s+", " ", name)
@@ -83,7 +87,7 @@ def get_firecrawl_app() -> FirecrawlApp:
 def discover_urls_via_map(app: FirecrawlApp) -> list[str]:
     """使用 Firecrawl map 发现博客下所有文章 URL。"""
     log("正在通过 Firecrawl map 发现文章 URL...")
-    result = app.map_url(BLOG_URL, limit=200)
+    result = app.map_url(BLOG_URL, limit=FIRECRAWL_MAP_LIMIT)
 
     links: list[str] = []
     if hasattr(result, "links") and result.links:
@@ -108,7 +112,7 @@ def fetch_column_article_map() -> dict[str, str]:
     for column_dir, column_name in BLOG_COLUMNS.items():
         # 在博客首页搜索专栏链接
         try:
-            resp = requests.get(BLOG_URL, headers=CSDN_HEADERS, timeout=30)
+            resp = requests.get(BLOG_URL, headers=CSDN_HEADERS, timeout=HTTP_TIMEOUT)
             resp.raise_for_status()
             soup = BeautifulSoup(resp.text, "html.parser")
 
@@ -149,7 +153,7 @@ def _collect_articles_from_column(
             page_url = f"{page_url}{sep}page={page}"
 
         try:
-            resp = requests.get(page_url, headers=CSDN_HEADERS, timeout=30)
+            resp = requests.get(page_url, headers=CSDN_HEADERS, timeout=HTTP_TIMEOUT)
             resp.raise_for_status()
         except Exception:
             break
@@ -177,7 +181,7 @@ def fetch_urls_via_csdn_api() -> list[str]:
             f"&username=ai20110304&orderby=&noMore=false"
         )
         try:
-            resp = requests.get(api, headers=CSDN_HEADERS, timeout=30)
+            resp = requests.get(api, headers=CSDN_HEADERS, timeout=HTTP_TIMEOUT)
             resp.raise_for_status()
             data = resp.json()
         except Exception as e:
@@ -200,12 +204,35 @@ def fetch_urls_via_csdn_api() -> list[str]:
     return sorted(set(urls))
 
 
-def discover_all_urls(app: FirecrawlApp) -> list[str]:
+def dedupe_urls_by_article_id(urls: list[str]) -> list[str]:
+    """按 article_id 去重，避免 http/https 或参数差异导致重复计数与文件覆盖。"""
+    by_id: dict[str, str] = {}
+    for url in urls:
+        article_id = extract_article_id(url)
+        key = article_id if article_id != "unknown" else url
+        by_id[key] = url
+    return sorted(
+        by_id.values(),
+        key=lambda u: (extract_article_id(u) == "unknown", extract_article_id(u)),
+    )
+
+
+def discover_all_urls(app: FirecrawlApp, *, require_full_count: bool = False) -> list[str]:
     """综合多种方式发现文章 URL。"""
-    urls = discover_urls_via_map(app)
-    if not urls:
-        log("Firecrawl map 未发现 URL，尝试 CSDN API...")
-        urls = fetch_urls_via_csdn_api()
+    api_urls = fetch_urls_via_csdn_api()
+    try:
+        map_urls = discover_urls_via_map(app)
+    except Exception as e:
+        log(f"Firecrawl map 请求失败: {e}")
+        map_urls = []
+    merged = list(set(api_urls) | set(map_urls))
+    urls = dedupe_urls_by_article_id(merged)
+    log(f"双源合并后共 {len(urls)} 篇文章（按 article_id 去重）")
+    if require_full_count and len(urls) < EXPECTED_ARTICLE_COUNT:
+        raise RuntimeError(
+            f"只发现 {len(urls)} 篇文章，少于预期的 {EXPECTED_ARTICLE_COUNT} 篇；"
+            "为避免静默漏爬，已停止，请检查 CSDN API 和 Firecrawl map"
+        )
     return urls
 
 
@@ -284,7 +311,7 @@ def download_images(md_text: str, article_id: str) -> tuple[str, int]:
     count = 0
     for i, img_url in enumerate(urls):
         try:
-            resp = requests.get(img_url, headers=CSDN_HEADERS, timeout=30)
+            resp = requests.get(img_url, headers=CSDN_HEADERS, timeout=HTTP_TIMEOUT)
             resp.raise_for_status()
             ext = img_url.split(".")[-1].split("?")[0] or "png"
             if len(ext) > 5:
@@ -293,7 +320,7 @@ def download_images(md_text: str, article_id: str) -> tuple[str, int]:
             filepath = os.path.join(IMAGES_DIR, filename)
             with open(filepath, "wb") as f:
                 f.write(resp.content)
-            md_text = md_text.replace(img_url, f"../images/{filename}")
+            md_text = md_text.replace(img_url, f"../../images/{filename}")
             count += 1
         except Exception as e:
             log(f"  图片下载失败: {img_url} - {e}")
@@ -313,6 +340,50 @@ def build_frontmatter(title: str, source_url: str, column: str) -> str:
     )
 
 
+def read_source_url_from_file(filepath: str) -> str | None:
+    """从 Markdown frontmatter 读取 source_url。"""
+    try:
+        with open(filepath, "r", encoding="utf-8") as f:
+            head = f.read(2048)
+    except OSError:
+        return None
+    match = re.search(r"^source_url:\s*(.+)$", head, re.MULTILINE)
+    return match.group(1).strip() if match else None
+
+
+def cleanup_legacy_article_files(
+    source_url: str,
+    article_id: str,
+    new_filename: str,
+) -> None:
+    """删除同篇文章的旧格式文件，避免 标题.md 与 标题_ID.md 并存。"""
+    title_part = new_filename.rsplit(f"_{article_id}.md", 1)[0]
+    old_title_filename = f"{title_part}.md" if title_part else None
+
+    scan_dirs = [RAW_DIR]
+    scan_dirs.extend(
+        os.path.join(MARKDOWN_DIR, col)
+        for col in list(BLOG_COLUMNS.keys()) + ["uncategorized"]
+    )
+
+    for directory in scan_dirs:
+        if not os.path.isdir(directory):
+            continue
+        for name in os.listdir(directory):
+            if not name.endswith(".md") or name == new_filename:
+                continue
+            path = os.path.join(directory, name)
+            should_remove = False
+            if name.endswith(f"_{article_id}.md") and name != new_filename:
+                should_remove = True
+            elif old_title_filename and name == old_title_filename:
+                should_remove = True
+            elif read_source_url_from_file(path) == source_url:
+                should_remove = True
+            if should_remove:
+                os.remove(path)
+
+
 def save_article(
     raw_md: str,
     processed_md: str,
@@ -321,7 +392,9 @@ def save_article(
     column: str,
 ) -> None:
     """保存 raw 和整理后的 Markdown 文件。"""
-    filename = sanitize_filename(title) + ".md"
+    article_id = extract_article_id(source_url)
+    filename = f"{sanitize_filename(title)}_{article_id}.md"
+    cleanup_legacy_article_files(source_url, article_id, filename)
     frontmatter = build_frontmatter(title, source_url, column)
 
     raw_path = os.path.join(RAW_DIR, filename)
@@ -390,7 +463,7 @@ def pick_dry_run_url(urls: list[str], explicit_url: str | None) -> str:
             f"&username=ai20110304&orderby=&noMore=false"
         )
         try:
-            resp = requests.get(api, headers=CSDN_HEADERS, timeout=30)
+            resp = requests.get(api, headers=CSDN_HEADERS, timeout=HTTP_TIMEOUT)
             data = resp.json()
             for item in data.get("data", {}).get("list", []):
                 title = item.get("title", "")
@@ -424,8 +497,11 @@ def main() -> None:
     log(f"专栏映射: {len(url_to_column)} 条")
 
     if args.dry_run:
-        all_urls = discover_all_urls(app)
-        target_url = pick_dry_run_url(all_urls, args.url)
+        if args.url:
+            target_url = args.url
+        else:
+            all_urls = discover_all_urls(app)
+            target_url = pick_dry_run_url(all_urls, None)
         log(f"\n=== Dry Run: {target_url} ===\n")
         success = crawl_one(app, target_url, url_to_column, 1, 1)
         log(f"\n===== 汇总 =====\n成功: {1 if success else 0} 篇\n失败: {0 if success else 1} 篇")
@@ -434,7 +510,7 @@ def main() -> None:
         return
 
     # --all 模式
-    urls = discover_all_urls(app)
+    urls = discover_all_urls(app, require_full_count=True)
     if not urls:
         log("错误: 未发现任何文章 URL")
         sys.exit(1)
@@ -452,11 +528,9 @@ def main() -> None:
 
     log(f"\n===== 汇总 =====")
     log(f"成功: {success_count} 篇")
-    log(f"失败: {fail_count} 篇", end="")
+    log(f"失败: {fail_count} 篇")
     if fail_count:
         log(f"（详见 {CRAWL_ERROR_LOG}）")
-    else:
-        log("")
 
 
 if __name__ == "__main__":

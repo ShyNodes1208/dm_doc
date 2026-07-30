@@ -19,20 +19,34 @@ from scripts.config import (  # noqa: E402
     DEFAULT_TOP_K,
     GRADIO_HOST,
     GRADIO_PORT,
+    IMAGES_DIR,
     MARKDOWN_DIR,
     MAX_TOP_K,
     MIN_TOP_K,
+    SEARCH_SNIPPET_LENGTH,
 )
 from scripts.embed import search  # noqa: E402
 
 
-def highlight_keywords(text: str, query: str, max_len: int = 300) -> str:
-    """高亮匹配关键词并截取摘要。"""
-    keywords = re.findall(r"[\u4e00-\u9fff]|[a-zA-Z0-9_-]+", query)
-    keywords = [k for k in keywords if len(k) >= 2 or re.match(r"[\u4e00-\u9fff]", k)]
+def query_keywords(query: str) -> list[str]:
+    """保留中文查询词组，避免将中文拆成单字。"""
+    pattern = r"[\u4e00-\u9fff]+|[a-zA-Z0-9_-]+"
+    return [part for part in re.findall(pattern, query) if part]
 
-    snippet = text[:max_len]
-    if len(text) > max_len:
+
+def highlight_keywords(
+    text: str, query: str, max_len: int = SEARCH_SNIPPET_LENGTH
+) -> str:
+    """高亮匹配关键词并截取摘要。"""
+    keywords = query_keywords(query)
+    lowered = text.lower()
+    positions = [lowered.find(keyword.lower()) for keyword in keywords]
+    positions = [position for position in positions if position >= 0]
+    match_at = min(positions) if positions else 0
+    start = max(0, match_at - max_len // 3)
+    end = min(len(text), start + max_len)
+    snippet = ("..." if start else "") + text[start:end]
+    if end < len(text):
         snippet += "..."
 
     snippet = html.escape(snippet)
@@ -70,7 +84,7 @@ def do_search(query: str, top_k: int, column_filter: str) -> str:
             if source_url
             else ""
         )
-        full_text = html.escape(r.get("text", ""))
+        full_text = html.escape(load_search_result_article(r))
 
         html_parts.append(
             f"""
@@ -97,19 +111,66 @@ def strip_column_label(label: str) -> str:
     return re.sub(r"\s*\(\d+\)$", "", label)
 
 
+def available_columns() -> list[str]:
+    """返回可浏览专栏，并在存在文章时包含未分类目录。"""
+    columns = list(BLOG_COLUMNS)
+    uncategorized = os.path.join(MARKDOWN_DIR, "uncategorized")
+    if os.path.isdir(uncategorized) and any(
+        name.endswith(".md") for name in os.listdir(uncategorized)
+    ):
+        columns.append("uncategorized")
+    return columns
+
+
+def safe_article_path(column: str, filename: str) -> str | None:
+    """解析文章路径，并确保路径始终位于 Markdown 根目录内。"""
+    root = os.path.realpath(MARKDOWN_DIR)
+    candidate = os.path.realpath(os.path.join(root, column, filename))
+    try:
+        if os.path.commonpath([root, candidate]) != root:
+            return None
+    except ValueError:
+        return None
+    return candidate if os.path.isfile(candidate) else None
+
+
+def render_local_images(markdown: str) -> str:
+    """将本地图片链接转换为 Gradio 允许访问的文件路由。"""
+    image_root = os.path.realpath(IMAGES_DIR)
+
+    def replace(match: re.Match[str]) -> str:
+        filename = os.path.basename(match.group(1))
+        image_path = os.path.realpath(os.path.join(image_root, filename))
+        if os.path.commonpath([image_root, image_path]) != image_root:
+            return match.group(0)
+        return f"](/gradio_api/file={image_path})"
+
+    return re.sub(r"\]\(\.\./\.\./images/([^/)]+)\)", replace, markdown)
+
+
 def list_articles(column: str) -> list[str]:
     """列出某专栏下所有文章。"""
     column = strip_column_label(column)
     if column == "全部":
         articles: list[str] = []
-        for col in BLOG_COLUMNS:
+        for col in available_columns():
             articles.extend(list_articles(col))
         return sorted(set(articles))
 
-    col_dir = os.path.join(MARKDOWN_DIR, column)
-    if not os.path.exists(col_dir):
+    root = os.path.realpath(MARKDOWN_DIR)
+    col_dir = os.path.realpath(os.path.join(root, column))
+    try:
+        if os.path.commonpath([root, col_dir]) != root:
+            return []
+    except ValueError:
         return []
-    return sorted(f for f in os.listdir(col_dir) if f.endswith(".md"))
+    if not os.path.isdir(col_dir):
+        return []
+    return sorted(
+        name
+        for name in os.listdir(col_dir)
+        if name.endswith(".md") and safe_article_path(column, name)
+    )
 
 
 def load_article(column: str, filename: str) -> str:
@@ -118,18 +179,42 @@ def load_article(column: str, filename: str) -> str:
     if not filename:
         return "请选择一篇文章"
 
-    filepath = os.path.join(MARKDOWN_DIR, column, filename)
-    if not os.path.exists(filepath):
+    filepath = safe_article_path(column, filename)
+    if not filepath:
         # 跨专栏搜索
-        for col in BLOG_COLUMNS:
-            filepath = os.path.join(MARKDOWN_DIR, col, filename)
-            if os.path.exists(filepath):
+        for col in available_columns():
+            filepath = safe_article_path(col, filename)
+            if filepath:
                 break
         else:
             return "文章未找到"
 
     with open(filepath, "r", encoding="utf-8") as f:
-        return f.read()
+        return render_local_images(f.read())
+
+
+def load_search_result_article(result: dict) -> str:
+    """根据搜索结果的来源 URL 加载整篇 Markdown。"""
+    source_url = result.get("source_url", "")
+    id_match = re.search(r"/article/details/(\d+)", source_url)
+    suffix = f"_{id_match.group(1)}.md" if id_match else ""
+    for column in available_columns():
+        col_dir = os.path.join(MARKDOWN_DIR, column)
+        if not os.path.isdir(col_dir):
+            continue
+        for filename in os.listdir(col_dir):
+            if not filename.endswith(".md"):
+                continue
+            filepath = safe_article_path(column, filename)
+            if not filepath:
+                continue
+            with open(filepath, "r", encoding="utf-8") as f:
+                article = f.read()
+            if (suffix and filename.endswith(suffix)) or (
+                source_url and f"source_url: {source_url}" in article
+            ):
+                return article
+    return result.get("text", "")
 
 
 def update_article_list(column: str) -> gr.Dropdown:
@@ -141,7 +226,7 @@ def update_article_list(column: str) -> gr.Dropdown:
 def get_column_counts() -> dict[str, int]:
     """统计各专栏文章数。"""
     counts = {}
-    for col in BLOG_COLUMNS:
+    for col in available_columns():
         counts[col] = len(list_articles(col))
     return counts
 
@@ -149,8 +234,9 @@ def get_column_counts() -> dict[str, int]:
 def build_ui() -> gr.Blocks:
     """构建 Gradio 界面。"""
     counts = get_column_counts()
-    column_choices = ["全部"] + list(BLOG_COLUMNS.keys())
-    browse_choices = [f"{col} ({counts.get(col, 0)})" for col in BLOG_COLUMNS]
+    columns = available_columns()
+    column_choices = ["全部"] + columns
+    browse_choices = [f"{col} ({counts.get(col, 0)})" for col in columns]
 
     with gr.Blocks(title="达梦数据库知识库") as demo:
         gr.Markdown("# 🔍 达梦数据库知识库")
@@ -201,7 +287,7 @@ def build_ui() -> gr.Blocks:
                     )
                     article_list = gr.Dropdown(
                         label="文章",
-                        choices=list_articles("启蒙篇"),
+                        choices=list_articles(columns[0]),
                         interactive=True,
                     )
 
@@ -229,4 +315,8 @@ def build_ui() -> gr.Blocks:
 
 if __name__ == "__main__":
     demo = build_ui()
-    demo.launch(server_name=GRADIO_HOST, server_port=GRADIO_PORT)
+    demo.launch(
+        server_name=GRADIO_HOST,
+        server_port=GRADIO_PORT,
+        allowed_paths=[IMAGES_DIR],
+    )

@@ -62,42 +62,96 @@ def extract_source_url(frontmatter: dict[str, str], md_text: str) -> str:
     return match.group(0) if match else ""
 
 
+def is_closing_fence(line: str, opening_marker: str) -> bool:
+    """判断是否为合法的 closing fence（marker 后仅允许空白）。"""
+    stripped = line.lstrip()
+    match = re.match(r"^(`{3,}|~{3,})(.*)$", stripped)
+    if not match:
+        return False
+    marker, rest = match.group(1), match.group(2)
+    if marker[0] != opening_marker[0] or len(marker) < len(opening_marker):
+        return False
+    return rest.strip() == ""
+
+
 def split_by_headings(md_text: str) -> list[dict]:
-    """按 h2/h3 标题边界切分 Markdown。"""
+    """按 h2/h3 标题边界切分，并记录文档级标题路径。"""
     sections: list[dict] = []
     current_heading: str | None = None
+    heading_stack: list[str] = []
+    current_heading_path = ""
     current_text: list[str] = []
+    fence_marker: str | None = None
 
     for line in md_text.split("\n"):
-        if line.startswith("## ") or line.startswith("### "):
+        stripped = line.lstrip()
+        fence_match = re.match(r"^(`{3,}|~{3,})", stripped)
+        if fence_match:
+            marker = fence_match.group(1)
+            if fence_marker is None:
+                fence_marker = marker
+            elif is_closing_fence(line, fence_marker):
+                fence_marker = None
+            current_text.append(line)
+            continue
+
+        heading_match = None if fence_marker else re.match(r"^(##|###)\s+", line)
+        if heading_match:
             if current_text:
                 sections.append(
-                    {"heading": current_heading, "content": "\n".join(current_text)}
+                    {
+                        "heading": current_heading,
+                        "heading_path": current_heading_path,
+                        "content": "\n".join(current_text),
+                    }
                 )
             current_heading = line
+            if heading_match.group(1) == "##":
+                heading_stack = [line.strip()]
+            else:
+                heading_stack = heading_stack[:1] + [line.strip()]
+            current_heading_path = " > ".join(heading_stack)
             current_text = [line]
         else:
             current_text.append(line)
 
     if current_text:
         sections.append(
-            {"heading": current_heading, "content": "\n".join(current_text)}
+            {
+                "heading": current_heading,
+                "heading_path": current_heading_path,
+                "content": "\n".join(current_text),
+            }
         )
 
     return sections
 
 
 def is_single_code_block(content: str) -> bool:
-    """判断内容是否仅为一个代码块（标题行除外）。"""
-    lines = [l for l in content.split("\n") if l.strip()]
-    if not lines:
+    """判断内容是否仅为标题 + 单个 fenced 代码块（多代码块或夹正文则返回 False）。"""
+    lines = content.split("\n")
+    start = 0
+    if lines and lines[0].strip().startswith("#"):
+        start = 1
+    while start < len(lines) and not lines[start].strip():
+        start += 1
+    if start >= len(lines):
         return False
-    # 跳过标题行
-    start = 1 if lines[0].startswith("#") else 0
-    body_lines = lines[start:]
-    if len(body_lines) <= 2:
-        return any(l.strip().startswith("```") for l in body_lines)
-    return False
+
+    opener = re.match(r"^(`{3,}|~{3,})", lines[start].lstrip())
+    if not opener:
+        return False
+    opening_marker = opener.group(1)
+    fence_open = True
+
+    for line in lines[start + 1 :]:
+        if fence_open:
+            if is_closing_fence(line, opening_marker):
+                fence_open = False
+        elif line.strip():
+            return False
+
+    return not fence_open
 
 
 def chunk_section(section: dict, chunk_size: int, overlap: int) -> list[str]:
@@ -124,15 +178,6 @@ def chunk_section(section: dict, chunk_size: int, overlap: int) -> list[str]:
     return chunks
 
 
-def build_heading_path(chunk_text: str) -> str:
-    """从 chunk 文本中提取标题路径。"""
-    headings: list[str] = []
-    for line in chunk_text.split("\n"):
-        if line.startswith("## ") or line.startswith("### "):
-            headings.append(line.strip())
-    return " > ".join(headings) if headings else ""
-
-
 def chunk_article(filepath: str) -> list[dict]:
     """对单篇文章执行完整切片流程。"""
     with open(filepath, "r", encoding="utf-8") as f:
@@ -145,17 +190,20 @@ def chunk_article(filepath: str) -> list[dict]:
 
     sections = split_by_headings(md_text)
 
-    if len(sections) < 2:
-        text_chunks = chunk_section(
+    has_headings = any(sec.get("heading") for sec in sections)
+    chunk_items: list[tuple[str, str]] = []
+    if not has_headings:
+        for text in chunk_section(
             {"heading": None, "content": md_text}, CHUNK_SIZE, CHUNK_OVERLAP
-        )
+        ):
+            chunk_items.append((text, ""))
     else:
-        text_chunks: list[str] = []
         for sec in sections:
-            text_chunks.extend(chunk_section(sec, CHUNK_SIZE, CHUNK_OVERLAP))
+            for text in chunk_section(sec, CHUNK_SIZE, CHUNK_OVERLAP):
+                chunk_items.append((text, sec.get("heading_path", "")))
 
     results: list[dict] = []
-    for i, chunk_text in enumerate(text_chunks):
+    for i, (chunk_text, heading_path) in enumerate(chunk_items):
         results.append(
             {
                 "text": chunk_text.strip(),
@@ -164,7 +212,7 @@ def chunk_article(filepath: str) -> list[dict]:
                     "column": column,
                     "chunk_index": i,
                     "source_url": url,
-                    "heading_path": build_heading_path(chunk_text),
+                    "heading_path": heading_path,
                 },
             }
         )

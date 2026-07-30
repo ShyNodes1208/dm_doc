@@ -15,6 +15,8 @@ from config import (  # noqa: E402
     EMBEDDING_DIM,
     EMBEDDING_MODEL,
     LANCE_DIR,
+    LANCE_NUM_PARTITIONS,
+    LANCE_NUM_SUB_VECTORS,
     LANCE_TABLE_NAME,
     MODEL_DIR,
     SIMILARITY_METRIC,
@@ -88,11 +90,17 @@ def embed_and_store() -> int:
     if LANCE_TABLE_NAME in db.table_names():
         db.drop_table(LANCE_TABLE_NAME)
 
-    table = db.create_table(LANCE_TABLE_NAME, data=records, mode="overwrite")
+    table = db.create_table(
+        LANCE_TABLE_NAME, data=records, schema=build_schema(), mode="overwrite"
+    )
 
     # 创建向量索引
     try:
-        table.create_index(num_partitions=4, num_sub_vectors=64)
+        table.create_index(
+            num_partitions=LANCE_NUM_PARTITIONS,
+            num_sub_vectors=LANCE_NUM_SUB_VECTORS,
+            metric=SIMILARITY_METRIC,
+        )
         print("向量索引创建成功")
     except Exception as e:
         print(f"索引创建跳过（数据量较小时正常）: {e}")
