@@ -93,9 +93,11 @@ def do_search(query: str, top_k: int, column_filter: str) -> str:
             if parsed:
                 pdf_path = parsed.group(1)
                 page_num = parsed.group(2)
-                pdf_link = f'<a href="/gradio_api/file={html.escape(pdf_path)}" target="_blank" style="color:#1a73e8;">📄 打开 PDF</a>'
+                href = f"/gradio_api/file={html.escape(pdf_path)}"
                 if page_num:
+                    href += f"#page={page_num}"
                     page_info = f" &nbsp;|&nbsp; 📍 第 {page_num} 页"
+                pdf_link = f'<a href="{href}" target="_blank" style="color:#1a73e8;">📄 打开 PDF（跳至第{page_num}页）</a>' if page_num else f'<a href="{href}" target="_blank" style="color:#1a73e8;">📄 打开 PDF</a>'
         elif source_url:
             pdf_link = f'<a href="{html.escape(source_url)}" target="_blank">查看原文</a>'
 
