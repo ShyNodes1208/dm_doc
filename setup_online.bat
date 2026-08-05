@@ -1,21 +1,22 @@
 @echo off
+chcp 936 >nul
 REM ========================================
-REM  è¾¾æ¢¦ PDF çŸ¥è¯†åº“ â€” Windows ç¦»çº¿éƒ¨ç½²è„šæœ¬
-REM  åœ¨æœ‰ç½‘ç»œçš„ Windows æœºå™¨ä¸Šè¿è¡Œä¸€æ¬¡
+REM  ´ïÃÎ PDF ÖªÊ¶¿â ¡ª Windows ÀëÏß²¿Êğ½Å±¾
+REM  ÔÚÓĞÍøÂçµÄ Windows »úÆ÷ÉÏÔËĞĞÒ»´Î
 REM ========================================
 
 echo.
-echo === ç¬¬ä¸€æ­¥ï¼šä¸‹è½½ Python ä¾èµ–åŒ… ===
+echo === µÚÒ»²½£ºÏÂÔØ Python ÒÀÀµ°ü ===
 pip download -r requirements.txt -d wheels --only-binary=:all: --extra-index-url https://download.pytorch.org/whl/cpu
 
 echo.
-echo === ç¬¬äºŒæ­¥ï¼šä¸‹è½½ embedding æ¨¡å‹ ===
-python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('BAAI/bge-large-zh-v1.5', cache_folder='models')"
+echo === µÚ¶ş²½£ºÏÂÔØ embedding Ä£ĞÍ ===
+python scripts\download_model.py
 
 echo.
 echo ===================================
-echo  å‡†å¤‡å®Œæˆï¼
-echo  æ‹·è´æ•´ä¸ªé¡¹ç›®ç›®å½•åˆ°ç¦»çº¿æœºå™¨
-echo  ç„¶ååœ¨ç¦»çº¿æœºå™¨è¿è¡Œ setup_offline.bat
+echo  ×¼±¸Íê³É£¡
+echo  ¿½±´Õû¸öÏîÄ¿Ä¿Â¼µ½ÀëÏß»úÆ÷
+echo  È»ºóÔÚÀëÏß»úÆ÷ÔËĞĞ setup_offline.bat
 echo ===================================
 pause

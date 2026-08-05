@@ -1,21 +1,37 @@
 @echo off
+chcp 936 >nul
 REM ========================================
-REM  è¾¾æ¢¦ PDF çŸ¥è¯†åº“ â€” ç¦»çº¿å®‰è£…
-REM  å‰æï¼šå·²ä»è”ç½‘æœºå™¨æ‹·è´å®Œæ•´é¡¹ç›®ï¼ˆå« wheels/ å’Œ models/ï¼‰
+REM  ´ïÃÎ PDF ÖªÊ¶¿â ¡ª ÀëÏß°²×°
+REM  Ç°Ìá£ºÒÑ´ÓÁªÍø»úÆ÷¿½±´ÍêÕûÏîÄ¿£¨º¬ wheels/ ºÍ models/£©
 REM ========================================
 
+REM Ç¿ÖÆÀëÏßÄ£Ê½£º½ûÖ¹ huggingface_hub ·ÃÎÊÍøÂç
+set HF_HUB_OFFLINE=1
+set TRANSFORMERS_OFFLINE=1
+set HF_DATASETS_OFFLINE=1
+
 echo.
-echo === å®‰è£… Python ä¾èµ–ï¼ˆç¦»çº¿ï¼‰ ===
+echo === °²×° Python ÒÀÀµ£¨ÀëÏß£© ===
 pip install --no-index --find-links wheels -r requirements.txt
 
 echo.
-echo === æ‘„å…¥ PDF æ–‡æ¡£ ===
+echo === ÑéÖ¤Ä£ĞÍÎÄ¼ş ===
+python scripts\download_model.py --check-only
+if %errorlevel% neq 0 (
+    echo.
+    echo Ä£ĞÍÎÄ¼şÈ±Ê§£¡ÇëÏÈÔÚÁªÍø»úÆ÷ÉÏÔËĞĞ setup_online.bat
+    echo È»ºó½«Õû¸öÏîÄ¿Ä¿Â¼¿½±´µ½ÀëÏß»úÆ÷ÔÙÔËĞĞ setup_offline.bat
+    pause
+    exit /b 1
+)
+
+echo === ÉãÈë PDF ÎÄµµ ===
 python scripts\ingest_pdf.py
 
 echo.
 echo ===================================
-echo  å®‰è£…å®Œæˆï¼
-echo  è¿è¡Œ: python app.py
-echo  æµè§ˆå™¨æ‰“å¼€ http://127.0.0.1:7860
+echo  °²×°Íê³É£¡
+echo  ÔËĞĞ: python app.py
+echo  ä¯ÀÀÆ÷´ò¿ª http://127.0.0.1:7860
 echo ===================================
 pause

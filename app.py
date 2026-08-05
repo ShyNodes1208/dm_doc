@@ -8,6 +8,14 @@ import os
 import re
 import sys
 
+# ═══════════════════════════════════════════════════════════
+# 离线模式：禁止 huggingface_hub / transformers 发起网络请求
+# 必须在 import sentence_transformers（通过 scripts.embed）之前设置
+# ═══════════════════════════════════════════════════════════
+os.environ["HF_HUB_OFFLINE"] = "1"
+os.environ["TRANSFORMERS_OFFLINE"] = "1"
+os.environ["HF_DATASETS_OFFLINE"] = "1"
+
 import gradio as gr
 import markdown
 import uvicorn

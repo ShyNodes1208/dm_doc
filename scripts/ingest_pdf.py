@@ -22,6 +22,7 @@ from config import (
     MODEL_DIR,
     SIMILARITY_METRIC,
     ensure_dirs,
+    verify_model_available,
 )
 
 PDF_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dm_doc")
@@ -33,10 +34,19 @@ def get_model():
     """懒加载 Embedding 模型（单例）。"""
     global _model
     if _model is None:
+        # 离线模式下先验证模型是否存在，避免 sentence-transformers
+        # 在模型缺失时尝试访问 Hugging Face 导致超时
+        if not verify_model_available():
+            print("\n请先在联网机器上运行 setup_online.bat 下载模型，")
+            print("然后将整个项目目录拷贝到离线机器。")
+            sys.exit(1)
+
         from sentence_transformers import SentenceTransformer
 
         os.makedirs(MODEL_DIR, exist_ok=True)
-        _model = SentenceTransformer(EMBEDDING_MODEL, cache_folder=MODEL_DIR)
+        _model = SentenceTransformer(
+            EMBEDDING_MODEL, cache_folder=MODEL_DIR, local_files_only=True
+        )
     return _model
 
 
