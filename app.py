@@ -21,7 +21,6 @@ import markdown
 import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, HTMLResponse
-from starlette.staticfiles import StaticFiles
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "scripts"))
@@ -201,6 +200,8 @@ if __name__ == "__main__":
     from starlette.middleware.base import BaseHTTPMiddleware
     from urllib.parse import unquote
 
+    _static_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+
     class PDFMiddleware(BaseHTTPMiddleware):
         async def dispatch(self, request: Request, call_next):
             path = request.url.path
@@ -209,6 +210,16 @@ if __name__ == "__main__":
                 resp = _serve_pdf_file(filename)
                 if resp is not None:
                     return resp
+            elif path.startswith("/static/"):
+                rel = unquote(path[len("/static/"):])
+                # 防路径穿越
+                safe_rel = rel.replace("\\", "/").lstrip("/")
+                if ".." in safe_rel:
+                    return await call_next(request)
+                filepath = os.path.join(_static_dir, safe_rel)
+                if os.path.isfile(filepath):
+                    mt = "application/javascript" if filepath.endswith(".js") else None
+                    return FileResponse(filepath, media_type=mt)
             elif path.startswith("/pdf-viewer/"):
                 filename = unquote(path[len("/pdf-viewer/"):])
                 page = request.query_params.get("page", "1")
@@ -254,5 +265,4 @@ pdfjsLib.getDocument(url).promise.then(function(pdf){{
             return await call_next(request)
 
     app.add_middleware(PDFMiddleware)
-    app.mount("/static", StaticFiles(directory="static"), name="static")
     uvicorn.run(app, host=GRADIO_HOST, port=GRADIO_PORT)

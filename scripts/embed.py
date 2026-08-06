@@ -11,7 +11,6 @@ import lancedb
 import pyarrow as pa
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from chunk import chunk_all_articles  # noqa: E402
 from config import (  # noqa: E402
     EMBEDDING_DIM,
     EMBEDDING_MODEL,
@@ -65,7 +64,13 @@ def build_schema() -> pa.Schema:
 
 
 def embed_and_store() -> int:
-    """批量向量化并写入 LanceDB（全量重建）。"""
+    """批量向量化并写入 LanceDB（全量重建）。
+
+    注意：此函数依赖 chunk.py（旧 CSDN Markdown 切片逻辑），
+    已被 ingest_pdf.py 替代。仅保留用于兼容旧 Markdown 数据。
+    """
+    from chunk import chunk_all_articles  # noqa: E402  # lazy import, chunk.py 需要 MARKDOWN_DIR
+
     ensure_dirs()
     print("正在切片文章...")
     all_chunks = chunk_all_articles()
